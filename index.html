@@ -1,0 +1,252 @@
+var SPREADSHEET_ID = "1yUaIiIljtAwyfYbV4QSLH3cJuiIM4VxsgWTxhsZsZ9U";
+var SHEET_NAME = "RSVP";
+
+/* =========================
+   ROUTER
+========================= */
+function doGet(e) {
+  var action = (e && e.parameter && e.parameter.action) ? String(e.parameter.action) : "";
+
+  if (action == "debug") return debug_();
+  if (action == "listRSVP") return listRSVP_();
+  if (action == "getGuest") return getGuest_(e.parameter.id);
+  if (action == "checkin") return checkin_(e.parameter.id);
+
+  return ContentService.createTextOutput("API OK")
+    .setMimeType(ContentService.MimeType.TEXT);
+}
+
+/* =========================
+   HELPERS
+========================= */
+function json_(obj) {
+  return ContentService.createTextOutput(JSON.stringify(obj))
+    .setMimeType(ContentService.MimeType.JSON);
+}
+
+function getSheet_() {
+  var ss = SpreadsheetApp.openById(SPREADSHEET_ID);
+  return ss.getSheetByName(SHEET_NAME);
+}
+
+function headers_(data) {
+  return data[0].map(function(h){ return String(h || "").trim().toLowerCase(); });
+}
+
+function idx_(headers, name) {
+  return headers.indexOf(String(name || "").trim().toLowerCase());
+}
+
+function faixaFromIdade_(idade) {
+  var n = Number(idade);
+  if (isNaN(n)) return "";
+  if (n <= 12) return "0-12";
+  if (n <= 17) return "13-17";
+  return "18+";
+}
+
+function nextId_(seq) {
+  var s = String(seq);
+  while (s.length < 4) s = "0" + s;
+  return "ASXV-" + s;
+}
+
+/* =========================
+   DEBUG
+========================= */
+function debug_() {
+  var ss = SpreadsheetApp.openById(SPREADSHEET_ID);
+  var sheets = ss.getSheets();
+  var names = [];
+  for (var i = 0; i < sheets.length; i++) names.push(sheets[i].getName());
+
+  var sh = ss.getSheetByName(SHEET_NAME);
+
+  return json_({
+    ok: true,
+    spreadsheet_name: ss.getName(),
+    spreadsheet_id: ss.getId(),
+    looking_for: SHEET_NAME,
+    found: sh ? sh.getName() : null,
+    available_sheets: names
+  });
+}
+
+/* =========================
+   LIST RSVP
+========================= */
+function listRSVP_() {
+  var sh = getSheet_();
+  if (!sh) return json_({ ok: false, error: "SHEET_NOT_FOUND" });
+
+  var data = sh.getDataRange().getValues();
+  if (data.length < 2) return json_({ ok: true, items: [] });
+
+  var h = headers_(data);
+
+  var c_id = idx_(h, "id");
+  var c_nome = idx_(h, "nome");
+  var c_sobrenome = idx_(h, "sobrenome");
+  var c_idade = idx_(h, "idade");
+  var c_faixa = idx_(h, "faixa");
+  var c_whats = idx_(h, "whatsapp");
+  var c_time = idx_(h, "timestamp");
+  var c_status = idx_(h, "status");
+  var c_checkin = idx_(h, "checkin_time");
+
+  var items = [];
+  for (var i = 1; i < data.length; i++) {
+    var r = data[i];
+    items.push({
+      id: c_id >= 0 ? (r[c_id] || "") : "",
+      nome: c_nome >= 0 ? (r[c_nome] || "") : "",
+      sobrenome: c_sobrenome >= 0 ? (r[c_sobrenome] || "") : "",
+      idade: c_idade >= 0 ? (r[c_idade] || "") : "",
+      faixa: c_faixa >= 0 ? (r[c_faixa] || "") : "",
+      whatsapp: c_whats >= 0 ? (r[c_whats] || "") : "",
+      timestamp: c_time >= 0 ? (r[c_time] || "") : "",
+      status: c_status >= 0 ? (r[c_status] || "") : "",
+      checkin_time: c_checkin >= 0 ? (r[c_checkin] || "") : ""
+    });
+  }
+
+  return json_({ ok: true, items: items });
+}
+
+/* =========================
+   GET GUEST (for rsvp.html)
+========================= */
+function getGuest_(id) {
+  if (!id) return json_({ ok: false, error: "ID_EMPTY" });
+
+  var sh = getSheet_();
+  if (!sh) return json_({ ok: false, error: "SHEET_NOT_FOUND" });
+
+  var data = sh.getDataRange().getValues();
+  if (data.length < 2) return json_({ ok: false, error: "NO_DATA" });
+
+  var h = headers_(data);
+
+  var c_id = idx_(h, "id");
+  var c_nome = idx_(h, "nome");
+  var c_sobrenome = idx_(h, "sobrenome");
+  var c_idade = idx_(h, "idade");
+  var c_faixa = idx_(h, "faixa");
+  var c_status = idx_(h, "status");
+  var c_checkin = idx_(h, "checkin_time");
+
+  if (c_id < 0) return json_({ ok: false, error: "HEADER_ID_NOT_FOUND" });
+
+  for (var i = 1; i < data.length; i++) {
+    var r = data[i];
+    var rowId = String(r[c_id] || "").trim();
+    if (rowId == String(id).trim()) {
+      return json_({
+        ok: true,
+        id: rowId,
+        nome: c_nome >= 0 ? (r[c_nome] || "") : "",
+        sobrenome: c_sobrenome >= 0 ? (r[c_sobrenome] || "") : "",
+        idade: c_idade >= 0 ? (r[c_idade] || "") : "",
+        faixa: c_faixa >= 0 ? (r[c_faixa] || "") : "",
+        status: c_status >= 0 ? (r[c_status] || "") : "",
+        checkin_time: c_checkin >= 0 ? (r[c_checkin] || "") : ""
+      });
+    }
+  }
+
+  return json_({ ok: false, error: "ID_NOT_FOUND", id: id });
+}
+
+/* =========================
+   CHECKIN (mark PRESENTE)
+========================= */
+function checkin_(id) {
+  if (!id) return json_({ ok: false, error: "ID_EMPTY" });
+
+  var sh = getSheet_();
+  if (!sh) return json_({ ok: false, error: "SHEET_NOT_FOUND" });
+
+  var data = sh.getDataRange().getValues();
+  if (data.length < 2) return json_({ ok: false, error: "NO_DATA" });
+
+  var h = headers_(data);
+
+  var c_id = idx_(h, "id");
+  var c_nome = idx_(h, "nome");
+  var c_sobrenome = idx_(h, "sobrenome");
+  var c_status = idx_(h, "status");
+  var c_checkin = idx_(h, "checkin_time");
+
+  if (c_id < 0) return json_({ ok: false, error: "HEADER_ID_NOT_FOUND" });
+
+  for (var i = 1; i < data.length; i++) {
+    var r = data[i];
+    var rowId = String(r[c_id] || "").trim();
+    if (rowId == String(id).trim()) {
+      if (c_status >= 0) sh.getRange(i + 1, c_status + 1).setValue("PRESENTE");
+      if (c_checkin >= 0) sh.getRange(i + 1, c_checkin + 1).setValue(new Date());
+
+      return json_({
+        ok: true,
+        id: rowId,
+        nome: c_nome >= 0 ? (r[c_nome] || "") : "",
+        sobrenome: c_sobrenome >= 0 ? (r[c_sobrenome] || "") : "",
+        status: "PRESENTE"
+      });
+    }
+  }
+
+  return json_({ ok: false, error: "ID_NOT_FOUND", id: id });
+}
+
+/* =========================
+   GENERATE IDS (run manually)
+========================= */
+function gerarIdsParaTodos() {
+  var sh = getSheet_();
+  if (!sh) throw new Error("SHEET_NOT_FOUND");
+
+  var data = sh.getDataRange().getValues();
+  if (data.length < 2) return;
+
+  var h = headers_(data);
+
+  var c_id = idx_(h, "id");
+  var c_nome = idx_(h, "nome");
+  var c_idade = idx_(h, "idade");
+  var c_faixa = idx_(h, "faixa");
+  var c_status = idx_(h, "status");
+  var c_time = idx_(h, "timestamp");
+
+  if (c_id < 0) throw new Error("HEADER_ID_NOT_FOUND");
+  if (c_nome < 0) throw new Error("HEADER_NOME_NOT_FOUND");
+
+  var maxSeq = 0;
+  for (var i = 1; i < data.length; i++) {
+    var v = String(data[i][c_id] || "").trim();
+    var m = v.match(/^ASXV-(\d{4})$/);
+    if (m) {
+      var num = Number(m[1]);
+      if (num > maxSeq) maxSeq = num;
+    }
+  }
+
+  var updated = 0;
+  for (var r = 1; r < data.length; r++) {
+    var nome = String(data[r][c_nome] || "").trim();
+    if (!nome) continue;
+
+    var current = String(data[r][c_id] || "").trim();
+    if (!current) {
+      maxSeq++;
+      sh.getRange(r + 1, c_id + 1).setValue(nextId_(maxSeq));
+      updated++;
+
+      if (c_status >= 0) sh.getRange(r + 1, c_status + 1).setValue("CONFIRMADO");
+      if (c_time >= 0) sh.getRange(r + 1, c_time + 1).setValue(new Date());
+      if (c_faixa >= 0 && c_idade >= 0) sh.getRange(r + 1, c_faixa + 1).setValue(faixaFromIdade_(data[r][c_idade]));
+    }
+  }
+
+  Logger.log("IDs criados: " + updated);
+}
